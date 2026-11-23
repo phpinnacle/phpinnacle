@@ -3,6 +3,7 @@
 namespace PHPinnacle\Cerber\Models;
 
 use Carbon\CarbonImmutable;
+use Filament\Facades\Filament;
 use Filament\Support\Contracts\HasLabel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -11,6 +12,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Uri;
 use Laravel\Socialite\Contracts\User as SocialiteUser;
+use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Contracts\SocialAccountContext;
 use PHPinnacle\Cerber\Enums\LoginType;
 use PHPinnacle\Cerber\Exceptions\OAuthException;
@@ -64,12 +66,18 @@ class Provider extends Model implements HasLabel
     /**
      * @return Collection<int, self>
      */
-    public static function valid(SocialAccountContext $context): Collection
+    public static function valid(SocialAccountContext $context, Tenant|string|null $tenant = null): Collection
     {
-        return self::active()
-            ->where('context', $context->name())
-            ->get()
-            ->filter(fn (self $provider) => $provider->isConfigValid());
+        $query = self::active()->where('context', $context->name());
+
+        if ($tenant !== null) {
+            $tenantId = $tenant instanceof Tenant ? $tenant->id : $tenant;
+            $query
+                ->withoutGlobalScope(Cerberus::TENANT_SCOPE)
+                ->where($query->qualifyColumn('tenant_id'), $tenantId);
+        }
+
+        return $query->get()->filter(fn (self $provider) => $provider->isConfigValid());
     }
 
     public static function booted(): void
@@ -79,6 +87,25 @@ class Provider extends Model implements HasLabel
         self::creating(function (self $record) {
             reset_sort($record);
         });
+    }
+
+    public function resolveRouteBinding($value, $field = null): ?self
+    {
+        $query = $this->resolveRouteBindingQuery($this, $value, $field);
+
+        if (
+            Filament::getTenant() === null
+            && ($panel = Filament::getCurrentPanel()) !== null
+            && $panel->hasTenancy()
+            && ($tenant = Tenant::resolve($panel)) !== null
+        ) {
+            $query
+                ->withoutGlobalScope(Cerberus::TENANT_SCOPE)
+                ->where($query->qualifyColumn('tenant_id'), $tenant->id);
+        }
+
+        /** @var self|null */
+        return $query->first();
     }
 
     public function delete(): ?bool

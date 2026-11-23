@@ -128,13 +128,19 @@ return new class extends Migration {
         $tenancy = config('phpinnacle-midas.tenancy');
 
         if ($tenancy !== null) {
-            $table
+            $column = $table
                 ->foreignIdFor($tenancy['model'], 'tenant_id')
                 ->after('id')
                 ->index()
-                ->default($tenancy['default'])
-                ->constrained()
-                ->cascadeOnDelete();
+                ->default($tenancy['default']);
+
+            $model = $tenancy['model'];
+            $tenantConnection = new $model()->getConnectionName() ?? config('database.default');
+            $migrationConnection = $this->getConnection() ?? config('database.default');
+
+            if ($tenantConnection === $migrationConnection) {
+                $column->constrained()->cascadeOnDelete();
+            }
         }
     }
 };

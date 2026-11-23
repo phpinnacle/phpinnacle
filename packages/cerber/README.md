@@ -138,7 +138,7 @@ The OAuth provider migration adds `tenant_id` only when these entries are suppli
 
 These entries are absent from the default configuration. Enabling tenancy after the provider table has been created requires an application migration to add that column.
 
-`scopes()` supplies creation defaults and relationships, not query isolation. The plugin disables Filament's default resource tenant scoping with `Resource::scopeToTenant(false)`; applications must enforce the tenant filtering and authorization they require. `User::canAccessTenant()` checks membership through assigned roles.
+With tenancy enabled, `Cerberus::registerScoped()` registers a custom Eloquent global scope (`Cerberus::TENANT_SCOPE`) filtering scoped model queries by the active tenant (or `Tenant::DEFAULT` when no tenant is active), sets creation defaults, and registers the `tenant` relationship. The plugin disables Filament's default resource tenant scoping with `Resource::scopeToTenant(false)` during registration so unscoped resource models are not affected. `User::canAccessTenant()` and `User::getTenants()` evaluate membership across all assigned roles regardless of the active tenant scope.
 
 ## Roles and permissions
 

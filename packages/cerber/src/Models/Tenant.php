@@ -10,6 +10,7 @@ use Filament\Panel;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
+use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Enums\TenantStatus;
 
 /**
@@ -50,11 +51,22 @@ class Tenant extends Model implements HasAvatar, HasCurrentTenantLabel, HasName
 
     public static function resolve(Panel $panel): ?self
     {
-        $pattern = str_replace('\{tenant\:domain\}', '(\w+)', preg_quote($panel->getTenantDomain(), '/'));
+        $domain = $panel->getTenantDomain();
 
-        preg_match(sprintf('/%s/', $pattern), request()->getHost(), $matches);
+        if ($domain === null || $domain === '') {
+            return null;
+        }
 
-        return self::query()->where('domain', $matches[1])->first();
+        $slug = $panel->getTenantSlugAttribute();
+        $placeholder = preg_quote($slug !== null ? sprintf('{tenant:%s}', $slug) : '{tenant}', '/');
+        $quoted = preg_quote($domain, '/');
+        $pattern = str_replace($placeholder, '([^.]+)', $quoted);
+
+        if ($pattern === $quoted || preg_match(sprintf('/^%s$/i', $pattern), request()->getHost(), $matches) !== 1) {
+            return null;
+        }
+
+        return self::query()->where('domain', strtolower($matches[1]))->first();
     }
 
     public static function get(string $id, string $key): self
@@ -117,6 +129,6 @@ class Tenant extends Model implements HasAvatar, HasCurrentTenantLabel, HasName
      */
     public function roles(): HasMany
     {
-        return $this->hasMany(Role::class);
+        return $this->hasMany(Role::class)->withoutGlobalScope(Cerberus::TENANT_SCOPE);
     }
 }

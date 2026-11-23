@@ -3,6 +3,7 @@
 use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\PanelRegistry;
+use Illuminate\Database\Eloquent\Model;
 use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Enums\UserStatus;
 use PHPinnacle\Cerber\Models\Permission;
@@ -28,6 +29,11 @@ beforeEach(function () {
     $this->user->save();
 });
 
+afterEach(function () {
+    Filament::setTenant(null, isQuiet: true);
+    Model::clearBootedModels();
+});
+
 it('isolates role permissions between tenants and users', function () {
     $otherTenant = Tenant::locate('other');
     $this->user->grant(
@@ -50,16 +56,22 @@ it('isolates role permissions between tenants and users', function () {
 
 it('lists each tenant once and denies tenants without an assigned role', function () {
     $otherTenant = Tenant::locate('other');
+    $thirdTenant = Tenant::locate('third');
     $this->user->grant(
         Role::register($this->tenant, 'Reader'),
         Role::register($this->tenant, 'Editor'),
+        Role::register($otherTenant, 'Viewer'),
     );
 
+    Filament::setTenant($this->tenant, isQuiet: true);
+
     expect($this->user->getTenants($this->panel)->modelKeys())
-        ->toBe([$this->tenant->id])
+        ->toEqualCanonicalizing([$this->tenant->id, $otherTenant->id])
         ->and($this->user->canAccessTenant($this->tenant))
         ->toBeTrue()
         ->and($this->user->canAccessTenant($otherTenant))
+        ->toBeTrue()
+        ->and($this->user->canAccessTenant($thirdTenant))
         ->toBeFalse();
 });
 

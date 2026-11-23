@@ -6,6 +6,7 @@ use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\Resources\Resource;
 use Filament\Widgets\WidgetConfiguration;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Event;
@@ -18,6 +19,8 @@ use PHPinnacle\Cerber\Models\Tenant;
 
 class Cerberus
 {
+    public const string TENANT_SCOPE = 'cerber_tenant';
+
     private const array PREFIXES = [
         'create',
         'update',
@@ -75,6 +78,13 @@ class Cerberus
 
             if (!in_array($listener, $listeners, true)) {
                 $model::creating($listener);
+            }
+
+            if (!$model::hasGlobalScope(self::TENANT_SCOPE)) {
+                $model::addGlobalScope(
+                    self::TENANT_SCOPE,
+                    fn (Builder $query) => $query->where($query->qualifyColumn('tenant_id'), self::tenant()),
+                );
             }
 
             $model::resolveRelationUsing('tenant', fn (Model $record) => $record->belongsTo(

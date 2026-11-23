@@ -8,6 +8,7 @@ use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Auth\MultiFactor\Email\EmailAuthentication;
 use Filament\Auth\Pages\Login as LoginPage;
 use Filament\Contracts\Plugin;
+use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -238,6 +239,8 @@ class CerberPlugin implements Plugin
         );
 
         if ($this->tenancy) {
+            Resource::scopeToTenant(false);
+
             $panel
                 ->tenant(Tenant::class, slugAttribute: 'domain')
                 ->tenantDomain(sprintf('{tenant:domain}.%s', parse_url(config('app.url'), PHP_URL_HOST)));
@@ -247,14 +250,20 @@ class CerberPlugin implements Plugin
     public function boot(Panel $panel): void
     {
         if ($this->tenancy) {
-            Resource::scopeToTenant(false);
             Cerberus::registerScoped();
         }
     }
 
     protected function providersHook(Panel $panel, ProviderRegistry $registry): string
     {
-        $providers = Provider::valid($this->getSocialAccountContext())->map(function (Provider $provider) use (
+        $tenant = null;
+
+        if ($this->tenancy) {
+            $activeTenant = Filament::getTenant();
+            $tenant = $activeTenant instanceof Tenant ? $activeTenant : Tenant::resolve($panel);
+        }
+
+        $providers = Provider::valid($this->getSocialAccountContext(), $tenant)->map(function (Provider $provider) use (
             $panel,
             $registry,
         ) {
@@ -291,8 +300,7 @@ class CerberPlugin implements Plugin
         );
         $panel->routes(fn () => [
             Route::post('/developer-auth', Http\Controllers\LoginController::class)
-                ->name('cerber-developer-auth')
-                ->domain($panel->getTenantDomain()),
+                ->name('cerber-developer-auth'),
         ]);
     }
 
@@ -326,9 +334,7 @@ class CerberPlugin implements Plugin
         return view('phpinnacle-cerber::login.developers', [
             'users' => $this->developers,
             'panel' => $panel->getId(),
-            'route' => $panel->route('cerber-developer-auth', [
-                'tenant' => $this->tenancy ? Tenant::resolve($panel)?->domain : null,
-            ]),
+            'route' => $panel->route('cerber-developer-auth'),
         ]);
     }
 }

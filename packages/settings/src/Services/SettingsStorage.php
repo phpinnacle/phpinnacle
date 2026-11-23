@@ -95,7 +95,7 @@ class SettingsStorage
      */
     public function save(string $section, array $data): void
     {
-        $tenant = Filament::hasTenancy() ? Filament::getTenant()->getKey() : self::TENANT;
+        $tenant = Filament::hasTenancy() ? Filament::getTenant()?->getKey() ?? self::TENANT : self::TENANT;
 
         foreach ($data as $key => $value) {
             $group = Uuid::uuid5(Uuid::NAMESPACE_URL, sprintf('phpinnacle://%s/settings/%s', $tenant, $section));
@@ -117,7 +117,7 @@ class SettingsStorage
      */
     private function doLoad(string $section): array
     {
-        $tenant = Filament::hasTenancy() ? Filament::getTenant()->getKey() : self::TENANT;
+        $tenant = Filament::hasTenancy() ? Filament::getTenant()?->getKey() ?? self::TENANT : self::TENANT;
 
         if (($this->settings[$tenant][$section] ?? null) === null) {
             $this->init();

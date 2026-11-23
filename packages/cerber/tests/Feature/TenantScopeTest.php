@@ -24,9 +24,21 @@ beforeEach(function () {
         $table->id();
         $table->uuid('tenant_id')->nullable();
     });
+
+    Schema::create('tenant_scope_joined_records', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('record_id');
+        $table->uuid('tenant_id')->nullable();
+    });
+
+    Schema::create('tenant_scope_unscoped_records', function (Blueprint $table) {
+        $table->id();
+    });
 });
 
 afterEach(function () {
+    Filament::setTenant(null, isQuiet: true);
+    Model::clearBootedModels();
     Cerberus::$scoped = $this->scopedModels;
     Resource::scopeToTenant($this->resourcesScopedToTenant);
 });
@@ -93,6 +105,82 @@ it('registers again when model event listeners have been cleared', function () {
     expect(TenantScopeRecord::query()->create()->tenant_id)->toBe(Tenant::DEFAULT);
 });
 
+it('filters scoped queries by active tenant and reflects tenant switches', function () {
+    Cerberus::registerScoped();
+    $first = new Tenant;
+    $first->id = '00000000-0000-0000-0000-000000000001';
+    $second = new Tenant;
+    $second->id = '00000000-0000-0000-0000-000000000002';
+
+    $defaultRecord = TenantScopeRecord::query()->create(['tenant_id' => Tenant::DEFAULT]);
+    $firstRecord = TenantScopeRecord::query()->create(['tenant_id' => $first->id]);
+    $secondRecord = TenantScopeRecord::query()->create(['tenant_id' => $second->id]);
+
+    expect(TenantScopeRecord::query()->pluck('id')->all())
+        ->toBe([$defaultRecord->id])
+        ->and(TenantScopeRecord::query()->find($firstRecord->id))
+        ->toBeNull();
+
+    Filament::setTenant($first, isQuiet: true);
+    expect(TenantScopeRecord::query()->pluck('id')->all())
+        ->toBe([$firstRecord->id])
+        ->and(TenantScopeRecord::query()->find($secondRecord->id))
+        ->toBeNull();
+
+    Filament::setTenant($second, isQuiet: true);
+    expect(TenantScopeRecord::query()->pluck('id')->all())
+        ->toBe([$secondRecord->id])
+        ->and(TenantScopeRecord::query()->withoutGlobalScope(Cerberus::TENANT_SCOPE)->count())
+        ->toBe(3);
+});
+
+it('qualifies tenant_id column on joined queries', function () {
+    Cerberus::registerScoped();
+    $first = new Tenant;
+    $first->id = '00000000-0000-0000-0000-000000000001';
+    $second = new Tenant;
+    $second->id = '00000000-0000-0000-0000-000000000002';
+
+    $firstRecord = TenantScopeRecord::query()->create(['tenant_id' => $first->id]);
+    $secondRecord = TenantScopeRecord::query()->create(['tenant_id' => $second->id]);
+
+    TenantScopeJoinedRecord::query()->create(['record_id' => $firstRecord->id, 'tenant_id' => $first->id]);
+    TenantScopeJoinedRecord::query()->create(['record_id' => $secondRecord->id, 'tenant_id' => $second->id]);
+
+    Filament::setTenant($first, isQuiet: true);
+    $ids = TenantScopeRecord::query()
+        ->join('tenant_scope_joined_records', 'tenant_scope_joined_records.record_id', '=', 'tenant_scope_records.id')
+        ->pluck('tenant_scope_records.id')
+        ->all();
+
+    expect($ids)->toBe([$firstRecord->id]);
+});
+
+it('disables filament resource tenancy before panel boot so unscoped resources remain unaffected', function () {
+    $tenant = new Tenant;
+    $tenant->id = '00000000-0000-0000-0000-000000000001';
+
+    $panel = Panel::make()
+        ->id('admin')
+        ->resources([TenantScopeUnscopedResource::class])
+        ->plugin(CerberPlugin::make()->withoutResources()->tenancy());
+
+    $panel->boot();
+    $panel->boot();
+
+    Filament::setCurrentPanel($panel);
+    Filament::setTenant($tenant, isQuiet: true);
+
+    expect(TenantScopeRecord::hasGlobalScope(Cerberus::TENANT_SCOPE))
+        ->toBeTrue()
+        ->and(TenantScopeUnscopedRecord::hasGlobalScope($panel->getTenancyScopeName()))
+        ->toBeFalse()
+        ->and(TenantScopeUnscopedRecord::query()->create()->exists)
+        ->toBeTrue()
+        ->and(TenantScopeUnscopedRecord::query()->count())
+        ->toBe(1);
+});
+
 class TenantScopeRecord extends Model
 {
     public $timestamps = false;
@@ -103,3 +191,26 @@ class TenantScopeRecord extends Model
 }
 
 class LateTenantScopeRecord extends TenantScopeRecord {}
+
+class TenantScopeJoinedRecord extends Model
+{
+    public $timestamps = false;
+
+    protected $table = 'tenant_scope_joined_records';
+
+    protected $guarded = [];
+}
+
+class TenantScopeUnscopedRecord extends Model
+{
+    public $timestamps = false;
+
+    protected $table = 'tenant_scope_unscoped_records';
+
+    protected $guarded = [];
+}
+
+class TenantScopeUnscopedResource extends Resource
+{
+    protected static ?string $model = TenantScopeUnscopedRecord::class;
+}

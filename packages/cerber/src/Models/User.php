@@ -28,7 +28,7 @@ use Stringable;
 /**
  * @phpstan-consistent-constructor
  * @property string $id
- * @property string $tenant_id
+ * @property string|null $tenant_id
  * @property string|null $password
  * @property bool $is_password_temporary
  * @property string|null $remember_token
@@ -42,7 +42,7 @@ use Stringable;
  * @property array<string>|null $two_factor_recovery_codes
  * @property CarbonImmutable $created_at
  * @property CarbonImmutable $updated_at
- * @property-read Tenant $tenant
+ * @property-read Tenant|null $tenant
  * @property-read Collection<int, Permission> $permissions
  * @property-read Collection<int, Role> $roles
  * @property-read Collection<int, Login> $logins
@@ -194,7 +194,17 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
 
     public function getDefaultTenant(Panel $panel): ?Eloquent
     {
-        return Filament::getTenant() ?? $this->tenant;
+        if (($tenant = Filament::getTenant()) !== null) {
+            return $tenant;
+        }
+
+        $tenants = $this->getTenants($panel);
+
+        if ($this->tenant !== null && $tenants->contains($this->tenant)) {
+            return $this->tenant;
+        }
+
+        return $tenants->first() ?? $this->tenant;
     }
 
     public function getFilamentAvatarUrl(): ?string
@@ -228,7 +238,14 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
      */
     public function getTenants(Panel $panel): Collection
     {
-        return $this->roles->map(fn (Role $role) => $role->tenant)->uniqueStrict('id');
+        return $this
+            ->roles()
+            ->withoutGlobalScope(Cerberus::TENANT_SCOPE)
+            ->with('tenant')
+            ->get()
+            ->map(fn (Role $role) => $role->tenant)
+            ->uniqueStrict('id')
+            ->values();
     }
 
     public function grant(Permission|Role|string ...$permissions): self
@@ -309,7 +326,8 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
             fn () => Permission::query()
                 ->whereHas('roles', function (Builder $query) use ($tenant) {
                     $query
-                        ->where('tenant_id', $tenant)
+                        ->withoutGlobalScope(Cerberus::TENANT_SCOPE)
+                        ->where($query->qualifyColumn('tenant_id'), $tenant)
                         ->whereRelation('users', 'id', $this->id);
                 })
                 ->pluck('permissions.name'),
