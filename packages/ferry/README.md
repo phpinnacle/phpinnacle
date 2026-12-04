@@ -278,7 +278,7 @@ The `status` field is the only replica lifecycle state. Administrator-requested 
 
 ## Static destinations
 
-A replica writes either into a generated `{prefix}{code}` table (dynamic) or into a table the application already owns (static). `DynamicDestination` and `StaticDestination` independently implement the `Destination` interface, which exposes presentation metadata, `getTable()`, `getConnectionName()`, `getPrimaryKey()`, and `getFixedValues()`. Primary keys are always non-empty ordered lists, including single-column keys such as `['id']`; `getPrimaryKey()` returns that list. Origins consume this destination data and own the external replication configuration. Dynamic destinations derive their ordered primary key from the replica's explicit source mappings and use its generated table name; static destinations describe the application's target and its mapping fields. Register static destinations on the plugin:
+A replica writes either into a generated `{prefix}{code}` table (dynamic) or into a table the application already owns (static). `DynamicDestination` and `StaticDestination` independently implement the `Destination` interface, which exposes presentation metadata, `getTable()`, `getConnectionName()`, `getPrimaryKey()`, `getFixedValues()`, and `getTenantColumn()`. Primary keys are always non-empty ordered lists, including single-column keys such as `['id']`; `getPrimaryKey()` returns that list. Origins consume this destination data and own the external replication configuration. Dynamic destinations derive their ordered primary key from the replica's explicit source mappings and use its generated table name; static destinations describe the application's target and its mapping fields. Register static destinations on the plugin:
 
 ```php
 use PHPinnacle\Ferry\Destinations\StaticDestination;
@@ -336,6 +336,8 @@ static editors, including when annotated with `x-lookup`. Saved values remain
 subject to destination schema validation.
 
 `table`, `connection`, `primaryKey` and `fixedValues` configure the target independently of its schema. A `null` connection uses the Ferry connection. Fixed values use an `array<string, mixed>` map and are written into every row through `InsertField` transforms. Boolean, integer and floating-point constants receive a matching `Cast` after insertion; JSON Schema `default` does not insert values.
+
+Set `tenant` to the column that stores the owning tenant when the target table belongs to tenants, for example `tenant: 'tenant_id'`. The sink writes the replica's `tenant_id` into that column as a fixed value, so rows replicated by a tenant's replica belong to that tenant. Leave it `null` for shared tables, tables owned through a parent record, and installations without Ferry tenancy. The column is not part of the destination schema and cannot be mapped.
 
 `Destination` extends Filament’s `HasLabel`, `HasIcon`, and `HasColor` contracts. Static destinations accept optional `icon` and `color` constructor arguments, and `label` may be a closure. Use label and schema closures for translations and catalogs that must reflect the current request. Dynamic destinations use their table name as the label and have no icon or color by default.
 

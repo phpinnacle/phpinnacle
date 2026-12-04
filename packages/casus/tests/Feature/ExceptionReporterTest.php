@@ -1,5 +1,8 @@
 <?php
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
@@ -13,12 +16,21 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
+class CasusTenant extends Model
+{
+    public $timestamps = false;
+}
+
 beforeEach(function () {
     Schema::dropIfExists('exceptions');
 
     foreach (glob(__DIR__ . '/../../database/migrations/*.php') as $migration) {
         (require $migration)->up();
     }
+});
+
+afterEach(function () {
+    Model::clearBootedModels();
 });
 
 it('rolls back and recreates the complete exception schema', function () {
@@ -156,6 +168,39 @@ it('groups repeated exceptions, preserves triage, and notifies at the threshold'
         ->toHaveLength(64);
 
     Notification::assertSentOnDemandTimes(ExceptionReported::class, 2);
+});
+
+it('groups repeated exceptions within the tenant assigned by model events', function () {
+    Schema::create('casus_tenants', function (Blueprint $table) {
+        $table->id();
+    });
+    $default = new CasusTenant;
+    $default->save();
+    $tenant = new CasusTenant;
+    $tenant->save();
+    config()->set('phpinnacle-casus.tenancy', ['model' => CasusTenant::class, 'default' => $default->id]);
+    Schema::drop('exceptions');
+    (require __DIR__ . '/../../database/migrations/create_casus_tables.php')->up();
+    ExceptionRecord::addGlobalScope('tenant', fn (Builder $query) => $query->where('tenant_id', $tenant->id));
+    ExceptionRecord::creating(fn (ExceptionRecord $record) => $record->setAttribute('tenant_id', $tenant->id));
+    $error = new RuntimeException('Tenant failure');
+
+    ExceptionRecord::report($error);
+    ExceptionRecord::report($error);
+
+    expect(ExceptionRecord::query()->sole())
+        ->tenant_id->toBe($tenant->id)
+        ->occurrences->toBe(2);
+});
+
+it('prunes expired exceptions hidden by global scopes', function () {
+    ExceptionRecord::report(new RuntimeException('Expired'));
+    ExceptionRecord::query()->update(['occurred_at' => now()->subDays(31)]);
+    ExceptionRecord::addGlobalScope('tenant', fn (Builder $query) => $query->whereRaw('1 = 0'));
+
+    new ExceptionRecord()->pruneAll();
+
+    expect(ExceptionRecord::query()->withoutGlobalScopes()->count())->toBe(0);
 });
 
 it('keeps PHP reporting best-effort when persistence fails', function () {

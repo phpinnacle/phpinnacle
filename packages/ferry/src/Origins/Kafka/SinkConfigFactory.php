@@ -31,6 +31,10 @@ class SinkConfigFactory
         $keyMap = $replica->primaryKeyMap($primaryKey);
         $fixedValues = $destination->getFixedValues();
 
+        if (($tenant = $destination->getTenantColumn()) !== null) {
+            $fixedValues[$tenant] = $replica->getAttribute('tenant_id');
+        }
+
         $connector = new JdbcConnectorConfig(
             table: $destination->getTable(),
             topic: $topic,

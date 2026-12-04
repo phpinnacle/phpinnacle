@@ -5,6 +5,7 @@ use Filament\Panel;
 use Filament\Resources\Resource;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use PHPinnacle\Cerber\CerberPlugin;
@@ -38,27 +39,54 @@ beforeEach(function () {
 
 afterEach(function () {
     Filament::setTenant(null, isQuiet: true);
+    Context::flush();
     Model::clearBootedModels();
     Cerberus::$scoped = $this->scopedModels;
     Resource::scopeToTenant($this->resourcesScopedToTenant);
 });
 
-it('registers one creating listener across repeated panel boots and preserves other listeners', function () {
+it('registers one creating listener across repeated panel registrations and preserves other listeners', function () {
     $calls = 0;
     TenantScopeRecord::creating(function () use (&$calls) {
         $calls++;
     });
     $plugin = CerberPlugin::make()->tenancy();
-    $plugin->boot(Panel::make()->id('first'));
+    $plugin->register(Panel::make()->id('first'));
     $event = 'eloquent.creating: ' . TenantScopeRecord::class;
     $listenerCount = count(Event::getRawListeners()[$event]);
 
-    $plugin->boot(Panel::make()->id('second'));
-    $plugin->boot(Panel::make()->id('first'));
+    $plugin->register(Panel::make()->id('second'));
+    $plugin->register(Panel::make()->id('first'));
 
-    expect(count(Event::getRawListeners()[$event]))->toBe($listenerCount);
+    expect(count(Event::getRawListeners()[$event]))
+        ->toBe($listenerCount)
+        ->and(TenantScopeRecord::hasGlobalScope(Cerberus::TENANT_SCOPE))
+        ->toBeTrue();
     TenantScopeRecord::query()->create();
     expect($calls)->toBe(1);
+});
+
+it('prefers the tenant context over the panel tenant and restores it after scoped callbacks', function () {
+    Cerberus::registerScoped();
+    $first = new Tenant;
+    $first->id = '00000000-0000-0000-0000-000000000001';
+    $second = new Tenant;
+    $second->id = '00000000-0000-0000-0000-000000000002';
+
+    $firstRecord = TenantScopeRecord::query()->create(['tenant_id' => $first->id]);
+    $secondRecord = TenantScopeRecord::query()->create(['tenant_id' => $second->id]);
+
+    Filament::setTenant($second, isQuiet: true);
+    Cerberus::useTenant($first);
+
+    expect(TenantScopeRecord::query()->pluck('id')->all())
+        ->toBe([$firstRecord->id])
+        ->and(Cerberus::withTenant($second, fn () => TenantScopeRecord::query()->pluck('id')->all()))
+        ->toBe([$secondRecord->id])
+        ->and(Cerberus::withTenant($second, fn () => TenantScopeRecord::query()->create()->tenant_id))
+        ->toBe($second->id)
+        ->and(Cerberus::tenant())
+        ->toBe($first->id);
 });
 
 it('resolves the tenant when creating a record and preserves explicit assignments', function () {

@@ -10,6 +10,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Spec as OA;
+use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Models\User;
 
 class PasswordController
@@ -106,7 +107,7 @@ class PasswordController
         Password::broker()->sendResetLink($data, function (User $user, #[\SensitiveParameter] string $token) {
             $notification = new ResetPassword($token);
             $notification->url =
-                rtrim(config('phpinnacle-cerber.api.frontend_url'), '/')
+                rtrim(Cerberus::url(config('phpinnacle-cerber.api.frontend_url')), '/')
                 . '/auth/reset-password?'
                 . http_build_query([
                     'token' => $token,

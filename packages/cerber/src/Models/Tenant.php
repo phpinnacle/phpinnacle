@@ -51,22 +51,21 @@ class Tenant extends Model implements HasAvatar, HasCurrentTenantLabel, HasName
 
     public static function resolve(Panel $panel): ?self
     {
-        $domain = $panel->getTenantDomain();
+        $pattern = str_replace('\{tenant\:domain\}', '([^.]+)', preg_quote($panel->getTenantDomain(), '/'));
 
-        if ($domain === null || $domain === '') {
+        if (preg_match(sprintf('/^%s$/', $pattern), request()->getHost(), $matches) !== 1) {
             return null;
         }
 
-        $slug = $panel->getTenantSlugAttribute();
-        $placeholder = preg_quote($slug !== null ? sprintf('{tenant:%s}', $slug) : '{tenant}', '/');
-        $quoted = preg_quote($domain, '/');
-        $pattern = str_replace($placeholder, '([^.]+)', $quoted);
+        return self::active($matches[1]);
+    }
 
-        if ($pattern === $quoted || preg_match(sprintf('/^%s$/i', $pattern), request()->getHost(), $matches) !== 1) {
-            return null;
-        }
-
-        return self::query()->where('domain', strtolower($matches[1]))->first();
+    public static function active(string $domain): self
+    {
+        return self::query()
+            ->where('domain', $domain)
+            ->where('status', TenantStatus::Active)
+            ->firstOrFail();
     }
 
     public static function get(string $id, string $key): self

@@ -20,13 +20,7 @@ class LoginController extends Controller
         $plugin = $panel->getPlugin(CerberPlugin::ID);
 
         $credentials = $request->validated('credentials');
-        $tenant = null;
-
-        if ($request->route()->hasParameter('tenant')) {
-            $tenant = $panel->getTenant($request->route()->parameter('tenant'));
-        } elseif ($panel->hasTenancy()) {
-            $tenant = Tenant::resolve($panel);
-        }
+        $tenant = $panel->hasTenancy() ? Tenant::resolve($panel) : null;
 
         if (!$login->attempt($credentials, $panel, $tenant, $plugin->getDevelopers())) {
             throw new AuthorizationException;

@@ -96,7 +96,7 @@ beforeEach(function () {
     config()->set([
         'auth.providers.users.model' => \PHPinnacle\Cerber\Models\User::class,
         'auth.guards.admin' => ['driver' => 'session', 'provider' => 'users'],
-        'auth.guards.api' => ['driver' => 'jwt', 'provider' => 'users'],
+        'auth.guards.api' => ['driver' => 'cerber-jwt', 'provider' => 'users'],
         'cache.default' => 'array',
         'session.driver' => 'array',
         'jwt.secret' => str_repeat('s', 64),
@@ -218,7 +218,7 @@ it('rejects callbacks from another browser or another context before contacting 
         'code_verifier' => str_repeat('x', 55),
     ])->assertUnauthorized();
 
-    config()->set('auth.guards.other', ['driver' => 'jwt', 'provider' => 'users']);
+    config()->set('auth.guards.other', ['driver' => 'cerber-jwt', 'provider' => 'users']);
     app(SocialAccountContextRepository::class)->add(($this->context)('other', 'other', $this->admin));
     $otherProvider = $this->provider->replicate();
     $otherProvider->fill(['context' => 'other'])->save();

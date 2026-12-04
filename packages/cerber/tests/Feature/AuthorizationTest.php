@@ -5,12 +5,15 @@ use Filament\Panel;
 use Filament\PanelRegistry;
 use Illuminate\Database\Eloquent\Model;
 use PHPinnacle\Cerber\Cerberus;
+use PHPinnacle\Cerber\Enums\TenantStatus;
 use PHPinnacle\Cerber\Enums\UserStatus;
 use PHPinnacle\Cerber\Models\Permission;
 use PHPinnacle\Cerber\Models\Role;
 use PHPinnacle\Cerber\Models\Tenant;
 use PHPinnacle\Cerber\Models\User;
+use PHPinnacle\Cerber\Resources\Users\Actions\ImpersonateAction;
 use PHPinnacle\Cerber\Resources\Users\Actions\StatusAction;
+use PHPinnacle\Cerber\Resources\Users\UserResource;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -73,6 +76,95 @@ it('lists each tenant once and denies tenants without an assigned role', functio
         ->toBeTrue()
         ->and($this->user->canAccessTenant($thirdTenant))
         ->toBeFalse();
+});
+
+it('ignores inactive roles, inactive permissions and blocked tenants', function () {
+    $blocked = Tenant::locate('blocked');
+    $blocked->update(['status' => TenantStatus::Blocked]);
+    $inactive = Role::register($this->tenant, 'Inactive', ['orders.delete']);
+    $inactive->update(['is_active' => false]);
+    $this->user->grant(
+        Role::register($this->tenant, 'Reader', ['orders.view', 'orders.edit']),
+        $inactive,
+        Role::register($blocked, 'Viewer'),
+    );
+    Permission::register('orders.edit')->update(['is_active' => false]);
+
+    expect($this->user->able('orders.view'))
+        ->toBeTrue()
+        ->and($this->user->able('orders.edit'))
+        ->toBeFalse()
+        ->and($this->user->able('orders.delete'))
+        ->toBeFalse()
+        ->and($this->user->getTenants($this->panel)->modelKeys())
+        ->toBe([$this->tenant->id]);
+});
+
+it('denies managing accounts that have roles in other tenants', function () {
+    $otherTenant = Tenant::locate('other');
+    $this->user->grant(Role::register($this->tenant, 'Admin', ['update_user', 'delete_user']));
+    $local = User::register('Local');
+    $local->save();
+    $local->grant(Role::register($this->tenant, 'Reader'));
+    $shared = User::register('Shared');
+    $shared->save();
+    $shared->grant(Role::register($this->tenant, 'Reader'), Role::register($otherTenant, 'Reader'));
+    $customer = User::register('Customer');
+    $customer->tenant_id = $otherTenant->id;
+    $customer->save();
+    $customer->grant(Role::register($this->tenant, 'Reader'));
+
+    expect($this->user->can('manage', $local))
+        ->toBeTrue()
+        ->and($this->user->can('delete', $local))
+        ->toBeTrue()
+        ->and($this->user->can('update', $shared))
+        ->toBeTrue()
+        ->and($this->user->can('manage', $shared))
+        ->toBeFalse()
+        ->and($this->user->can('delete', $shared))
+        ->toBeFalse()
+        ->and($this->user->can('manage', $customer))
+        ->toBeFalse()
+        ->and($this->user->can('delete', $customer))
+        ->toBeFalse();
+});
+
+it('impersonates only users with access to the current tenant', function () {
+    $this->panel->tenant(Tenant::class, slugAttribute: 'domain');
+    $this->user->grant(Role::register($this->tenant, 'Admin', ['update_user']));
+    $member = User::register('Member');
+    $member->save();
+    $member->grant(Role::register($this->tenant, 'Reader'));
+    $newcomer = User::register('Newcomer');
+    $newcomer->save();
+
+    $this->actingAs($this->user);
+    Filament::setTenant($this->tenant, isQuiet: true);
+
+    expect(ImpersonateAction::make()->record($member)->isDisabled())
+        ->toBeFalse()
+        ->and(ImpersonateAction::make()->record($newcomer)->isDisabled())
+        ->toBeTrue();
+});
+
+it('lists only users with a role or a home in the current tenant', function () {
+    $this->panel->tenant(Tenant::class, slugAttribute: 'domain');
+    $otherTenant = Tenant::locate('other');
+    $this->user->grant(Role::register($otherTenant, 'Reader'));
+    $member = User::register('Member');
+    $member->tenant_id = $otherTenant->id;
+    $member->save();
+    $member->grant(Role::register($this->tenant, 'Reader'));
+    $foreign = User::register('Foreign');
+    $foreign->tenant_id = $otherTenant->id;
+    $foreign->save();
+    $foreign->grant(Role::register($otherTenant, 'Reader'));
+
+    Filament::setTenant($this->tenant, isQuiet: true);
+
+    expect(UserResource::getEloquentQuery()->pluck('id')->all())
+        ->toEqualCanonicalizing([$this->user->id, $member->id]);
 });
 
 it('uses the user status for panel access', function (UserStatus $status, bool $allowed) {

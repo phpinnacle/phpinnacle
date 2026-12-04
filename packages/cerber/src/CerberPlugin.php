@@ -8,14 +8,15 @@ use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Auth\MultiFactor\Email\EmailAuthentication;
 use Filament\Auth\Pages\Login as LoginPage;
 use Filament\Contracts\Plugin;
-use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Support\Facades\Route;
 use Lab404\Impersonate\Services\ImpersonateManager;
 use Livewire\Component;
@@ -240,30 +241,23 @@ class CerberPlugin implements Plugin
 
         if ($this->tenancy) {
             Resource::scopeToTenant(false);
+            Cerberus::registerScoped();
 
             $panel
                 ->tenant(Tenant::class, slugAttribute: 'domain')
                 ->tenantDomain(sprintf('{tenant:domain}.%s', parse_url(config('app.url'), PHP_URL_HOST)));
+
+            /** @var HttpKernel $kernel */
+            $kernel = app(Kernel::class);
+            $kernel->pushMiddleware(Http\Middleware\IdentifyTenantDomain::class);
         }
     }
 
-    public function boot(Panel $panel): void
-    {
-        if ($this->tenancy) {
-            Cerberus::registerScoped();
-        }
-    }
+    public function boot(Panel $panel): void {}
 
     protected function providersHook(Panel $panel, ProviderRegistry $registry): string
     {
-        $tenant = null;
-
-        if ($this->tenancy) {
-            $activeTenant = Filament::getTenant();
-            $tenant = $activeTenant instanceof Tenant ? $activeTenant : Tenant::resolve($panel);
-        }
-
-        $providers = Provider::valid($this->getSocialAccountContext(), $tenant)->map(function (Provider $provider) use (
+        $providers = Provider::valid($this->getSocialAccountContext())->map(function (Provider $provider) use (
             $panel,
             $registry,
         ) {
