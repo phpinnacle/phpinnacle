@@ -28,6 +28,7 @@ class StatusAction extends Action
                 UserStatus::Active => __('phpinnacle-cerber::resources.user.actions.archive'),
                 UserStatus::Archived, UserStatus::Blocked => __('phpinnacle-cerber::resources.user.actions.restore'),
             })
+            ->authorize('manage')
             ->action(fn (User $record) => $record->toggleArchived());
     }
 }

@@ -7,6 +7,7 @@ use Filament\Panel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Enums\LoginType;
 
 /**
@@ -175,7 +176,7 @@ class Login extends Model
     /** @return BelongsTo<Provider, $this> */
     public function provider(): BelongsTo
     {
-        return $this->belongsTo(Provider::class, 'provider_id');
+        return $this->belongsTo(Provider::class, 'provider_id')->withoutGlobalScope(Cerberus::TENANT_SCOPE);
     }
 
     protected static function booted(): void

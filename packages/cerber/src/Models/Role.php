@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Filament\Support\Contracts\HasLabel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
 use PHPinnacle\Cerber\Cerberus;
@@ -153,6 +154,14 @@ class Role extends Model implements HasLabel
 
         $this->is_active = !$this->is_active;
         $this->save();
+    }
+
+    /**
+     * @return BelongsTo<Tenant, $this>
+     */
+    public function tenant(): BelongsTo
+    {
+        return $this->belongsTo(Tenant::class);
     }
 
     /**

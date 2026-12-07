@@ -6,6 +6,7 @@ use Filament\Auth\Notifications\VerifyEmail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Enums\LoginType;
 use PHPinnacle\Cerber\Models\Login;
 use PHPinnacle\Cerber\Models\User;
@@ -42,7 +43,7 @@ class RegistrationService
         );
         $notification = new VerifyEmail;
         $notification->url =
-            rtrim(config('phpinnacle-cerber.api.frontend_url'), '/')
+            rtrim(Cerberus::url(config('phpinnacle-cerber.api.frontend_url')), '/')
             . '/auth/verify-email?'
             . parse_url($signedUrl, PHP_URL_QUERY);
         Notification::route('mail', $login->value)->notify($notification->afterCommit());

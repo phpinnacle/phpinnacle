@@ -55,4 +55,9 @@ final readonly class DynamicDestination implements Destination
     {
         return [];
     }
+
+    public function getTenantColumn(): ?string
+    {
+        return null;
+    }
 }

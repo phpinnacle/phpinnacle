@@ -17,4 +17,6 @@ interface Destination extends HasLabel, HasIcon, HasColor
 
     /** @return array<string, mixed> */
     public function getFixedValues(): array;
+
+    public function getTenantColumn(): ?string;
 }

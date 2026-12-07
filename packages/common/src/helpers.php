@@ -25,7 +25,7 @@ if (!function_exists('reset_sort')) {
             return;
         }
 
-        $query = $record->newModelQuery();
+        $query = $record->newQueryWithoutRelationships();
 
         foreach ($where as $key => $value) {
             if ($value === null) {
@@ -50,7 +50,7 @@ if (!function_exists('reset_default')) {
         }
 
         $record
-            ->newModelQuery()
+            ->newQueryWithoutRelationships()
             ->whereNot($record->getKeyName(), $record->getKey())
             ->where($where)
             ->update([

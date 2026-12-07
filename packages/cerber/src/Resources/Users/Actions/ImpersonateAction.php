@@ -28,10 +28,15 @@ class ImpersonateAction extends Action
 
     private function cantBeImpersonated(User $record, ImpersonateManager $manager): bool
     {
+        $tenant = Filament::getTenant();
+
         return (
             $record->id === User::current()->id
             || $manager->isImpersonating()
+            || User::current()->cannot('manage', $record)
             || !$record->canAccessPanel(Filament::getCurrentOrDefaultPanel())
+            || $tenant !== null
+            && !$record->canAccessTenant($tenant)
         );
     }
 

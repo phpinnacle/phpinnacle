@@ -7,6 +7,7 @@ use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\Support\Contracts\HasLabel;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model as Eloquent;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -21,6 +22,7 @@ use PHPinnacle\Cerber\Contracts\SocialAccountContext;
 use PHPinnacle\Cerber\Contracts\Viewer;
 use PHPinnacle\Cerber\Enums\LoginType;
 use PHPinnacle\Cerber\Enums\Prerequisite;
+use PHPinnacle\Cerber\Enums\TenantStatus;
 use PHPinnacle\Cerber\Enums\UserStatus;
 use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 use Stringable;
@@ -28,7 +30,7 @@ use Stringable;
 /**
  * @phpstan-consistent-constructor
  * @property string $id
- * @property string $tenant_id
+ * @property string|null $tenant_id
  * @property string|null $password
  * @property bool $is_password_temporary
  * @property string|null $remember_token
@@ -42,7 +44,7 @@ use Stringable;
  * @property array<string>|null $two_factor_recovery_codes
  * @property CarbonImmutable $created_at
  * @property CarbonImmutable $updated_at
- * @property-read Tenant $tenant
+ * @property-read Tenant|null $tenant
  * @property-read Collection<int, Permission> $permissions
  * @property-read Collection<int, Role> $roles
  * @property-read Collection<int, Login> $logins
@@ -105,6 +107,20 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
         return Filament::auth()->user();
     }
 
+    /** @return Builder<static> */
+    public static function forCurrentTenant(): Builder
+    {
+        $query = static::query();
+
+        if (!Cerberus::tenancy()) {
+            return $query;
+        }
+
+        return $query->where(fn (Builder $query) => $query
+            ->whereHas('roles')
+            ->orWhere('tenant_id', Cerberus::tenant()));
+    }
+
     public function defaultLogin(LoginType $type): ?Login
     {
         return $this->logins()->where('type', $type)->where('is_default', true)->first();
@@ -134,7 +150,7 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
     /** @return array<string, mixed> */
     public function getJWTCustomClaims(): array
     {
-        return [];
+        return Cerberus::tenancy() ? ['tenant_id' => Cerberus::tenant()] : [];
     }
 
     /** @return HasMany<Login, $this> */
@@ -171,6 +187,15 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
         return $this->getTenants(Filament::getCurrentOrDefaultPanel())->contains($tenant);
     }
 
+    public function belongsOnlyTo(string $tenant): bool
+    {
+        return $this->tenant_id === $tenant && $this
+            ->roles()
+            ->withoutGlobalScope(Cerberus::TENANT_SCOPE)
+            ->whereNot('roles.tenant_id', $tenant)
+            ->doesntExist();
+    }
+
     public function getAppAuthenticationHolderName(): string
     {
         return $this->name;
@@ -194,7 +219,9 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
 
     public function getDefaultTenant(Panel $panel): ?Eloquent
     {
-        return Filament::getTenant() ?? $this->tenant;
+        $tenants = $this->getTenants($panel);
+
+        return $tenants->find(Cerberus::tenant()) ?? $tenants->find($this->tenant_id) ?? $tenants->first();
     }
 
     public function getFilamentAvatarUrl(): ?string
@@ -224,11 +251,16 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
     }
 
     /**
-     * @return Collection<int, Tenant>
+     * @return EloquentCollection<int, Tenant>
      */
-    public function getTenants(Panel $panel): Collection
+    public function getTenants(Panel $panel): EloquentCollection
     {
-        return $this->roles->map(fn (Role $role) => $role->tenant)->uniqueStrict('id');
+        return Tenant::query()
+            ->where('status', TenantStatus::Active)
+            ->whereHas('roles', fn (Builder $query) => $query
+                ->where('is_active', true)
+                ->whereRelation('users', 'id', $this->id))
+            ->get();
     }
 
     public function grant(Permission|Role|string ...$permissions): self
@@ -307,11 +339,12 @@ class User extends Authenticatable implements HasLabel, Viewer, JWTSubject
     {
         return once(
             fn () => Permission::query()
-                ->whereHas('roles', function (Builder $query) use ($tenant) {
-                    $query
-                        ->where('tenant_id', $tenant)
-                        ->whereRelation('users', 'id', $this->id);
-                })
+                ->where('is_active', true)
+                ->whereHas('roles', fn (Builder $query) => $query
+                    ->withoutGlobalScope(Cerberus::TENANT_SCOPE)
+                    ->where('roles.tenant_id', $tenant)
+                    ->where('roles.is_active', true)
+                    ->whereRelation('users', 'id', $this->id))
                 ->pluck('permissions.name'),
         );
     }

@@ -253,6 +253,56 @@ it('builds a static sink with fixed fields and its target upstream', function (
     ],
 ]);
 
+it('writes the replica tenant into the tenant column of a static destination', function () {
+    $registry = app(DestinationFactory::class);
+    $registry->register(new StaticDestination(
+        key: 'tenant_customers',
+        label: 'Tenant customers',
+        table: 'customers',
+        primaryKey: ['customer_id'],
+        schema: SchemaBuilder::object([
+            'customer_id' => SchemaBuilder::string()->format('uuid')->build(),
+            'name' => SchemaBuilder::string()->build(),
+        ])
+            ->required(['customer_id', 'name'])
+            ->build(),
+        tenant: 'tenant_id',
+    ));
+
+    $upstream = TestCase::makeUpstream([], ['status' => StructureStatus::Ready, 'generation' => 1]);
+    $object = TestCase::makeItem($upstream, [
+        'sources' => ['_fld1' => ['type' => 'string', 'maxLength' => 100, 'title' => 'Title']],
+    ]);
+    $replica = TestCase::makeReplica([
+        'upstream_id' => $upstream->id,
+        'type' => DestinationType::Static,
+        'destination' => 'tenant_customers',
+        'source' => 'object-0',
+        'mapping' => [
+            new FieldMapping(source: '_idrref', target: 'customer_id'),
+            new FieldMapping(source: '_fld1', target: 'name'),
+        ],
+    ]);
+    $replica->setAttribute('tenant_id', '01a22ba0-3f82-7dae-a421-6105bb6a30db');
+
+    $config = new SinkConfigFactory($this->factory)->make(
+        $registry->resolve($replica),
+        $replica,
+        $object,
+        app(SourceFactory::class)->topic($upstream, $object),
+        config('phpinnacle-ferry.origins.kafka'),
+    );
+
+    expect($config['fields.whitelist'])
+        ->toBe('customer_id,name,tenant_id')
+        ->and($config['transforms.insert_tenant_id.static.field'])
+        ->toBe('__ferry_fixed_tenant_id')
+        ->and($config['transforms.insert_tenant_id.static.value'])
+        ->toBe('01a22ba0-3f82-7dae-a421-6105bb6a30db')
+        ->and($config['transforms.rename_values.renames'])
+        ->toBe('_fld1:name,__ferry_fixed_tenant_id:tenant_id');
+});
+
 it('refuses to resolve a static destination whose registration was removed', function () {
     $destinations = app(DestinationFactory::class);
     $destinations->register(customers_destination());

@@ -132,7 +132,7 @@ class Exception extends Model
             'fingerprint' => $fingerprint,
             'occurrences' => $exception->exists ? $exception->occurrences + 1 : 1,
             'occurred_at' => CarbonImmutable::now(),
-        ])->saveQuietly();
+        ])->save();
 
         return $exception;
     }
@@ -171,7 +171,9 @@ class Exception extends Model
     {
         $days = Config::integer('phpinnacle-casus.prune', 30);
 
-        return static::query()->where('occurred_at', '<=', now()->subDays($days));
+        return static::query()
+            ->withoutGlobalScopes()
+            ->where('occurred_at', '<=', now()->subDays($days));
     }
 
     public function getConnectionName(): ?string
