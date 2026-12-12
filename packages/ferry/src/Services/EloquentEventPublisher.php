@@ -42,6 +42,10 @@ class EloquentEventPublisher
 
         if ($operation === ChangeOperation::Update) {
             $model->syncChanges();
+
+            if (!$model->wasChanged()) {
+                return;
+            }
         }
 
         $this->dispatchModelEvent($model, $event);
