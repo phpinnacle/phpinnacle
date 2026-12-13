@@ -65,7 +65,7 @@ class UpstreamForm
                             ->columnSpan(['lg' => 2])
                             ->label(__('phpinnacle-ferry::resources.upstream.fields.code'))
                             ->maxLength(255)
-                            ->scopedUnique(ignoreRecord: true)
+                            ->unique(ignoreRecord: true)
                             ->required(),
                         ActiveSelect::make(),
                         Select::make('origin')

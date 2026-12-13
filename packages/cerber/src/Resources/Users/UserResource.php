@@ -5,6 +5,7 @@ namespace PHPinnacle\Cerber\Resources\Users;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use PHPinnacle\Cerber\Models\User;
 
 class UserResource extends Resource
@@ -33,6 +34,12 @@ class UserResource extends Resource
     public static function getNavigationSort(): ?int
     {
         return config('phpinnacle-cerber.navigation.user.sort');
+    }
+
+    /** @return Builder<User> */
+    public static function getEloquentQuery(): Builder
+    {
+        return User::forCurrentTenant();
     }
 
     public static function form(Schema $schema): Schema

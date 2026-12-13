@@ -6,11 +6,14 @@ use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\Resources\Resource;
 use Filament\Widgets\WidgetConfiguration;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
 use PHPinnacle\Cerber\Contracts\HasCustomPermissions;
+use PHPinnacle\Cerber\Enums\TenantStatus;
 use PHPinnacle\Cerber\Models\Invitation;
 use PHPinnacle\Cerber\Models\Provider;
 use PHPinnacle\Cerber\Models\Role;
@@ -18,6 +21,10 @@ use PHPinnacle\Cerber\Models\Tenant;
 
 class Cerberus
 {
+    public const string TENANT_SCOPE = 'cerber_tenant';
+
+    public const string TENANT_CONTEXT = 'cerber_tenant';
+
     private const array PREFIXES = [
         'create',
         'update',
@@ -43,7 +50,87 @@ class Cerberus
 
     public static function tenant(): string
     {
-        return Filament::getTenant()?->getKey() ?? Tenant::DEFAULT;
+        return Context::getHidden(self::TENANT_CONTEXT) ?? Filament::getTenant()?->getKey() ?? Tenant::DEFAULT;
+    }
+
+    public static function tenancy(): bool
+    {
+        return Role::hasGlobalScope(self::TENANT_SCOPE);
+    }
+
+    public static function url(string $url): string
+    {
+        if (!str_contains($url, '{tenant:domain}')) {
+            return $url;
+        }
+
+        $id = self::tenant();
+        $tenant = Filament::getTenant();
+        $domain =
+            $tenant instanceof Tenant && $tenant->getKey() === $id
+                ? $tenant->domain
+                : Tenant::query()->findOrFail($id)->domain;
+
+        return str_replace('{tenant:domain}', $domain, $url);
+    }
+
+    public static function useTenant(Tenant $tenant): void
+    {
+        Context::addHidden(self::TENANT_CONTEXT, $tenant->getKey());
+        Filament::setTenant($tenant, isQuiet: true);
+    }
+
+    public static function restoreTenant(): void
+    {
+        $tenant = Context::getHidden(self::TENANT_CONTEXT);
+
+        if ($tenant !== null) {
+            Filament::setTenant(
+                Tenant::query()->where('status', TenantStatus::Active)->findOrFail($tenant),
+                isQuiet: true,
+            );
+        }
+    }
+
+    public static function useConsoleTenant(?string $domain): void
+    {
+        if ($domain !== null && self::tenancy() && !Context::hasHidden(self::TENANT_CONTEXT)) {
+            self::useTenant(Tenant::active($domain));
+        }
+    }
+
+    /**
+     * @template TReturn
+     * @param callable(): TReturn $callback
+     * @return TReturn
+     */
+    public static function withTenant(Tenant $tenant, callable $callback): mixed
+    {
+        $previous = Filament::getTenant();
+
+        Filament::setTenant($tenant, isQuiet: true);
+
+        try {
+            return Context::scope($callback, hidden: [self::TENANT_CONTEXT => $tenant->getKey()]);
+        } finally {
+            Filament::setTenant($previous, isQuiet: true);
+        }
+    }
+
+    /**
+     * @param callable(?Tenant): mixed $callback
+     */
+    public static function forEachTenant(callable $callback): void
+    {
+        if (!self::tenancy()) {
+            $callback(null);
+
+            return;
+        }
+
+        Tenant::query()
+            ->where('status', TenantStatus::Active)
+            ->each(fn (Tenant $tenant) => self::withTenant($tenant, fn () => $callback($tenant)));
     }
 
     /**
@@ -75,6 +162,13 @@ class Cerberus
 
             if (!in_array($listener, $listeners, true)) {
                 $model::creating($listener);
+            }
+
+            if (!$model::hasGlobalScope(self::TENANT_SCOPE)) {
+                $model::addGlobalScope(
+                    self::TENANT_SCOPE,
+                    fn (Builder $query) => $query->where($query->qualifyColumn('tenant_id'), self::tenant()),
+                );
             }
 
             $model::resolveRelationUsing('tenant', fn (Model $record) => $record->belongsTo(

@@ -10,6 +10,7 @@ use Filament\Panel;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
+use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Enums\TenantStatus;
 
 /**
@@ -50,11 +51,21 @@ class Tenant extends Model implements HasAvatar, HasCurrentTenantLabel, HasName
 
     public static function resolve(Panel $panel): ?self
     {
-        $pattern = str_replace('\{tenant\:domain\}', '(\w+)', preg_quote($panel->getTenantDomain(), '/'));
+        $pattern = str_replace('\{tenant\:domain\}', '([^.]+)', preg_quote($panel->getTenantDomain(), '/'));
 
-        preg_match(sprintf('/%s/', $pattern), request()->getHost(), $matches);
+        if (preg_match(sprintf('/^%s$/', $pattern), request()->getHost(), $matches) !== 1) {
+            return null;
+        }
 
-        return self::query()->where('domain', $matches[1])->first();
+        return self::active($matches[1]);
+    }
+
+    public static function active(string $domain): self
+    {
+        return self::query()
+            ->where('domain', $domain)
+            ->where('status', TenantStatus::Active)
+            ->firstOrFail();
     }
 
     public static function get(string $id, string $key): self
@@ -117,6 +128,6 @@ class Tenant extends Model implements HasAvatar, HasCurrentTenantLabel, HasName
      */
     public function roles(): HasMany
     {
-        return $this->hasMany(Role::class);
+        return $this->hasMany(Role::class)->withoutGlobalScope(Cerberus::TENANT_SCOPE);
     }
 }

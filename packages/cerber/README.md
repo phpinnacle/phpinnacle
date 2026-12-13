@@ -76,7 +76,7 @@ Configure Laravel authentication with the application User subclass when applica
 ```php
 'guards' => [
     'web' => ['driver' => 'session', 'provider' => 'users'],
-    'api' => ['driver' => 'jwt', 'provider' => 'users'],
+    'api' => ['driver' => 'cerber-jwt', 'provider' => 'users'],
 ],
 'providers' => [
     'users' => ['driver' => 'cerber', 'model' => User::class],
@@ -91,7 +91,7 @@ Configure Laravel authentication with the application User subclass when applica
 ],
 ```
 
-Cerber uses Laravel's native session driver and a stateless Eloquent user provider. Programmatic password sign-in accepts `username` and `password`, resolving a local email, phone number, or login. The provider also resolves standard Filament `email` credentials through a local email login and checks the shared user password. Email logins must be verified before password sign-in; changing their address clears verification. The standard Filament login and password-reset pages remain in use. Phone and username identifiers can be stored and managed, while the standard page accepts email and OAuth.
+Cerber uses Laravel's native session driver and a stateless Eloquent user provider. The `cerber-jwt` guard driver extends the `jwt-auth` guard: refreshed tokens keep Cerber's claims, and with tenancy enabled tokens are bound to their tenant. Programmatic password sign-in accepts `username` and `password`, resolving a local email, phone number, or login. The provider also resolves standard Filament `email` credentials through a local email login and checks the shared user password. Email logins must be verified before password sign-in; changing their address clears verification. The standard Filament login and password-reset pages remain in use. Phone and username identifiers can be stored and managed, while the standard page accepts email and OAuth.
 
 `auth()->user()` returns `User`; `auth()->id()`, browser sessions and JWT subjects identify that user. Sessions do not retain a selected login. Deleting or unverifying a login prevents new sign-ins through it and preserves existing user sessions. Enable Filament's session authentication middleware to revoke password sessions after changes to the shared password. Native remember me requires a user password; users who have only OAuth can sign in without one and set a password through email recovery when an email is available.
 
@@ -125,7 +125,11 @@ Use `withoutProviders()`, `withoutRoles()`, `withoutUsers()` or `withoutResource
 
 `tenancy()` configures the Cerber `Tenant` model and a `{tenant:domain}` subdomain under the host from `app.url`. `scopes(Order::class)` adds an application model to the tenancy registrations; it does not enable tenancy by itself. Scoped models must have a `tenant_id` column. Roles, invitations, and OAuth providers are registered by default.
 
-With tenancy enabled, scoped models receive the current tenant when created, unless `tenant_id` is already set; without a current tenant they use `Tenant::DEFAULT`. Repeated panel boots reuse the registered creation listener. A `tenant` relationship is also registered for these models.
+With tenancy enabled, the plugin registers scoped models when the panel is registered, so the same rules apply in panel requests, API requests, console commands, and queued jobs. Each scoped model receives the custom Eloquent global scope `Cerberus::TENANT_SCOPE`, which filters queries by `<table>.tenant_id = Cerberus::tenant()`, a creation listener that assigns the current tenant unless `tenant_id` is already set, and a `tenant` relationship. Repeated registrations reuse the scope and listener. The plugin disables Filament's default resource tenant scoping with `Resource::scopeToTenant(false)` so resources of unscoped models are not affected.
+
+`Cerberus::tenant()` returns the tenant stored in Laravel's hidden context, then the current Filament tenant, then `Tenant::DEFAULT`. The plugin pushes the `IdentifyTenantDomain` middleware to the global HTTP stack. It stores the tenant resolved from the requested subdomain before route and `auth` middleware run, so panel pages, the login page, Livewire requests, API routes and public routes outside the panel resolve the tenant by the same rule. Unknown or inactive tenant subdomains respond with 404; hosts outside the tenant domain pattern keep the default tenant. Laravel propagates the context to queued jobs dispatched within the request and restores it for every attempt; Octane and queue workers reset it between requests and jobs. `Cerberus::useTenant($tenant)` sets the tenant for the rest of the current execution, and `Cerberus::withTenant($tenant, $callback)` runs a callback in that tenant and restores the previous context, including after an exception. Both also set the Filament tenant quietly, and Cerber sets it again from the context when a queued job starts, so code that reads `Filament::getTenant()` sees the same tenant in jobs and console commands as in the panel. A job whose tenant has since been blocked or deleted fails instead of running. Remove the scope with `withoutGlobalScope(Cerberus::TENANT_SCOPE)` only for operations that must process every tenant.
+
+`Cerberus::forEachTenant($callback)` runs the callback once for every active tenant, each inside `withTenant()`, and passes the tenant to the callback. Use it for scheduled operations such as `Cerberus::forEachTenant(fn () => Artisan::call('sales:process-subscriptions'))`; jobs dispatched inside the callback carry that tenant. Without tenancy it runs the callback once with `null`. Console commands run in `Tenant::DEFAULT` unless the `CERBER_CONSOLE_TENANT` environment variable holds the domain of an active tenant. Cerber reads it from the process environment when a command starts, so it also applies with a cached configuration. Set it for a single invocation, for example `CERBER_CONSOLE_TENANT=pet-shop php artisan scout:import`, to run any command, including long-running ones, in that tenant. An active tenant context takes precedence, so commands called inside `forEachTenant()` or `withTenant()` keep the tenant of the callback.
 
 The OAuth provider migration adds `tenant_id` only when these entries are supplied in `config/phpinnacle-cerber.php` before running the migration:
 
@@ -138,7 +142,11 @@ The OAuth provider migration adds `tenant_id` only when these entries are suppli
 
 These entries are absent from the default configuration. Enabling tenancy after the provider table has been created requires an application migration to add that column.
 
-`scopes()` supplies creation defaults and relationships, not query isolation. The plugin disables Filament's default resource tenant scoping with `Resource::scopeToTenant(false)`; applications must enforce the tenant filtering and authorization they require. `User::canAccessTenant()` checks membership through assigned roles.
+`User::getTenants()` and `User::canAccessTenant()` include active tenants in which the user has an active role, regardless of the current tenant. `User::getDefaultTenant()` prefers the current tenant, then the user's own `tenant_id`, then the first available tenant.
+
+The user resource lists users with a role in the current tenant or whose `tenant_id` is the current tenant; `User::forCurrentTenant()` returns the same query for other user pickers. `User::belongsOnlyTo($tenant)` holds when the user's `tenant_id` is that tenant and the user has no roles in other tenants. Other accounts are shared: administrators of one tenant can assign or remove roles of their tenant, but `UserPolicy::manage()` and `UserPolicy::delete()` deny changing the shared profile, status, password, logins, impersonation, and deletion. Impersonation also requires the user to have access to the current tenant. Saving the role list detaches only roles of the current tenant.
+
+With tenancy enabled, issued JWTs include the `tenant_id` claim of `Cerberus::tenant()`, and refreshed tokens keep it. The `cerber-jwt` guard rejects tokens without a matching `tenant_id` with HTTP 401 on authentication and refresh, so a token issued on one tenant subdomain cannot be used or rotated on another. Tokens issued before tenancy was enabled have no `tenant_id` and are rejected, so their users sign in again. Accounts are shared, so signing in on another tenant subdomain issues a token for that tenant. API clients, including server-side rendering frontends, must send requests to the tenant subdomain or preserve its `Host` header when proxying; requests to hosts outside the tenant domain pattern run in the default tenant. `CERBER_API_FRONTEND_URL` and `CERBER_API_CALLBACK_URL` may include `{tenant:domain}` (`Cerberus::url()`), which resolves to the current tenant's `domain` when building verification, password recovery, and OAuth callback links; on hosts outside the tenant domain pattern it resolves to the default tenant's `domain`.
 
 ## Roles and permissions
 
@@ -157,7 +165,7 @@ Resource classes may implement `HasCustomPermissions` to supply permission prefi
 
 `Role::register($tenant, $name, $permissions)` finds or creates the named role within that tenant. `Role::grant(...$permissions)` replaces the role's entire permission set; calling it without arguments removes all grants. It accepts permission models, UUIDs, or names, registers missing names, and commits changes on the configured Cerber database connection. Subsequent `Role::able()` calls on the same instance see the updated grants.
 
-`User::able($ability, $tenant)` reads permissions through the user's roles in that tenant, defaulting to `Tenant::DEFAULT`. It does not include directly attached user permissions. The current permission checks do not filter the `is_active` flags on roles or permissions, so changing those flags alone does not revoke assigned grants.
+`User::able($ability, $tenant)` reads active permissions through the user's active roles in that tenant, defaulting to `Tenant::DEFAULT`. It does not include directly attached user permissions. Laravel gate checks use `Cerberus::tenant()`.
 
 `php artisan auth:sync-permissions` replaces every system role's grants with the resource permission catalog for the current Filament panel, plus registered custom guards. It leaves ordinary roles unchanged. When there is no current panel, no resource permissions are included; page and widget permissions are not included by this command.
 
@@ -217,7 +225,7 @@ $contexts->add($this->app->make(WebSocialAccountContext::class));
 
 The repository exposes `get('admin')` and `all()`, keyed by name. Context implementations must not retain request, tenant, or user objects between calls. Context names are stored on provider records; renaming a context requires updating those records.
 
-Use a distinct guard for each independent context. For example, configure `auth.guards.admin` with the `session` driver and `auth.guards.api` with the `jwt` driver, both using the `cerber` provider configured for `PHPinnacle\Cerber\Models\User`. Generate the JWT signing secret with `php artisan jwt:secret`. The panel uses the guard supplied by its selected context:
+Use a distinct guard for each independent context. For example, configure `auth.guards.admin` with the `session` driver and `auth.guards.api` with the `cerber-jwt` driver, both using the `cerber` provider configured for `PHPinnacle\Cerber\Models\User`. Generate the JWT signing secret with `php artisan jwt:secret`. The panel uses the guard supplied by its selected context:
 
 ```php
 $panel->plugin(CerberPlugin::make()->socialAccountContext('admin'));
@@ -263,9 +271,9 @@ Enable the password authentication routes in `config/phpinnacle-cerber.php`:
 ],
 ```
 
-Set `CERBER_API_FRONTEND_URL` to the frontend base URL for verification and password recovery pages. `CERBER_API_CALLBACK_URL` is the separate OAuth callback page described below.
+Set `CERBER_API_FRONTEND_URL` to the frontend base URL for verification and password recovery pages. `CERBER_API_CALLBACK_URL` is the separate OAuth callback page described below. Both values support the `{tenant:domain}` placeholder when serving multiple tenant frontends from one application instance.
 
-Configure the `api` guard with the `jwt` driver and a `cerber` user provider, as described above, and generate the signing secret with `php artisan jwt:secret`. The provider's `model` must match `phpinnacle-cerber.user_model`. The default Laravel password broker must use the same provider. When Cerber uses a separate database connection, set that broker's `connection` to the same configured connection name so its reset tokens use the Cerber database.
+Configure the `api` guard with the `cerber-jwt` driver and a `cerber` user provider, as described above, and generate the signing secret with `php artisan jwt:secret`. The provider's `model` must match `phpinnacle-cerber.user_model`. The default Laravel password broker must use the same provider. When Cerber uses a separate database connection, set that broker's `connection` to the same configured connection name so its reset tokens use the Cerber database.
 
 | Method | URL | Input |
 | --- | --- | --- |
@@ -298,7 +306,7 @@ Registration, login, refresh and OAuth callbacks return `access_token`, `token_t
 
 The shared `user` profile contains `id`, `name`, `status`, `email`, `email_verified_at` and `created_at`; email fields describe the default email login and can be null. `/api/profile` returns this profile directly.
 
-Bearer-protected routes in this API use `auth:api`. Refresh requires an unexpired bearer token and rotates it; logout returns HTTP 204 and invalidates the token when JWT blacklisting is enabled. Login, registration and password endpoints allow six requests per minute; verification allows ten. Blocked and archived users cannot authenticate through the `cerber` provider, including with previously issued bearer tokens.
+Bearer-protected routes in this API use `auth:api`. Refresh requires an unexpired bearer token and rotates it; the replacement keeps the `social_account_context` and `tenant_id` claims of the original token. Logout returns HTTP 204 and invalidates the token when JWT blacklisting is enabled. Login, registration and password endpoints allow six requests per minute; verification allows ten. Blocked and archived users cannot authenticate through the `cerber` provider, including with previously issued bearer tokens.
 
 ## OpenAPI documentation
 

@@ -15,6 +15,7 @@ class SyncPermissions extends Command
         $permissions = [...Cerberus::getPermissions(flatten: true), ...Cerberus::getGuards()];
 
         Role::query()
+            ->withoutGlobalScope(Cerberus::TENANT_SCOPE)
             ->where('is_system', true)
             ->each(fn (Role $role) => $role->grant(...$permissions));
     }

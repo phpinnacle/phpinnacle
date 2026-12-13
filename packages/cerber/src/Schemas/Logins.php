@@ -133,7 +133,7 @@ class Logins extends Section
     {
         return $action
             ->authorize(fn () => $this->isAdministrative
-                ? Filament::auth()->user()->can('update_user')
+                ? Filament::auth()->user()->can('manage', $owner)
                 : User::current()->id === $owner->id);
     }
 }

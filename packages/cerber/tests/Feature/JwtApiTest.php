@@ -4,20 +4,39 @@ namespace CerberJwtApiTests;
 
 use Filament\Auth\Notifications\ResetPassword;
 use Filament\Auth\Notifications\VerifyEmail;
+use Filament\Facades\Filament;
+use Filament\Panel;
+use Filament\PanelRegistry;
+use Filament\Resources\Resource;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Route;
+use PHPinnacle\Cerber\CerberPlugin;
+use PHPinnacle\Cerber\Cerberus;
+use PHPinnacle\Cerber\Contracts\SocialAccountContext;
 use PHPinnacle\Cerber\Enums\LoginType;
 use PHPinnacle\Cerber\Enums\UserStatus;
 use PHPinnacle\Cerber\Models\Login;
+use PHPinnacle\Cerber\Models\Provider;
 use PHPinnacle\Cerber\Models\Tenant;
 use PHPinnacle\Cerber\Models\User as BaseUser;
+use PHPinnacle\Cerber\Services\SocialAccountContextRepository;
+use PHPOpenSourceSaver\JWTAuth\Exceptions\TokenInvalidException;
 use Tests\TestCase;
 
 class User extends BaseUser {}
 
 class JwtApiTestCase extends TestCase
 {
+    /** @var array<class-string<Model>, class-string<Model>> */
+    private array $scopedModels = [];
+
+    private bool $resourcesScopedToTenant = true;
+
     public function apiUser(bool $verified = true): User
     {
         $user = User::register('Customer', ['web']);
@@ -32,10 +51,52 @@ class JwtApiTestCase extends TestCase
         return $user;
     }
 
+    public function enableTenancy(): void
+    {
+        config(['app.url' => 'http://example.test']);
+
+        app(PanelRegistry::class)->register(
+            Panel::make()
+                ->id('admin')
+                ->default()
+                ->plugin(CerberPlugin::make()->withoutResources()->tenancy()),
+        );
+    }
+
+    public function registerWebContext(): void
+    {
+        app(SocialAccountContextRepository::class)->add(new class implements SocialAccountContext {
+            public function name(): string
+            {
+                return 'web';
+            }
+
+            public function guard(): string
+            {
+                return 'api';
+            }
+
+            public function resolve(\Laravel\Socialite\Contracts\User $_user): BaseUser
+            {
+                throw new \LogicException('Unused.');
+            }
+        });
+        Route::middleware(['api', 'cerber.context:web'])->get('/api/context-probe', fn () => ['id' => auth()->id()]);
+    }
+
     public function forgetJwt(): void
     {
         app('auth')->forgetGuards();
         app('tymon.jwt')->unsetToken();
+    }
+
+    public function resetRequestState(): void
+    {
+        $this->forgetJwt();
+        Context::flush();
+        Filament::setTenant(null, isQuiet: true);
+        app()->forgetScopedInstances();
+        Facade::clearResolvedInstances();
     }
 
     protected function defineEnvironment($app): void
@@ -52,7 +113,7 @@ class JwtApiTestCase extends TestCase
             'phpinnacle-cerber.api.enabled' => true,
             'phpinnacle-cerber.api.frontend_url' => 'https://frontend.example',
             'auth.providers.users' => ['driver' => 'cerber', 'model' => User::class],
-            'auth.guards.api' => ['driver' => 'jwt', 'provider' => 'users'],
+            'auth.guards.api' => ['driver' => 'cerber-jwt', 'provider' => 'users'],
             'auth.defaults.passwords' => 'users',
             'auth.passwords.users' => [
                 'provider' => 'users',
@@ -72,9 +133,21 @@ class JwtApiTestCase extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->scopedModels = Cerberus::$scoped;
+        $this->resourcesScopedToTenant = Resource::isScopedToTenant();
         $this->loadMigrationsFrom(__DIR__ . '/../../database/migrations');
         $this->artisan('migrate')->assertSuccessful();
         Tenant::default('default');
+    }
+
+    protected function tearDown(): void
+    {
+        Filament::setTenant(null, isQuiet: true);
+        Context::flush();
+        Model::clearBootedModels();
+        Cerberus::$scoped = $this->scopedModels;
+        Resource::scopeToTenant($this->resourcesScopedToTenant);
+        parent::tearDown();
     }
 }
 
@@ -401,6 +474,22 @@ it('rotates JWTs and rejects both refreshed and logged out tokens', function () 
     $this->withToken($replacement)->getJson('/api/profile')->assertUnauthorized();
 });
 
+it('keeps the social account context of refreshed JWTs', function () {
+    $user = $this->apiUser();
+    $this->registerWebContext();
+    $token = auth('api')->claims(['social_account_context' => 'web'])->login($user);
+    $this->resetRequestState();
+
+    $replacement = $this->withToken($token)->postJson('/api/auth/refresh')->assertOk()->json('access_token');
+    $this->resetRequestState();
+
+    $this
+        ->withToken($replacement)
+        ->getJson('/api/context-probe')
+        ->assertOk()
+        ->assertJsonPath('id', $user->id);
+});
+
 it('rejects expired tokens and users blocked after issuance with 401', function (bool $expired) {
     $user = $this->apiUser();
     $token = auth('api')->login($user);
@@ -656,4 +745,183 @@ it('limits repeated password change attempts with 429', function () {
     }
 
     $this->withToken($token)->postJson('/api/auth/password/change', [])->assertTooManyRequests();
+});
+
+it('binds issued JWTs to the requested tenant subdomain and rejects foreign or unscoped tokens with 401', function () {
+    Notification::fake();
+    $existing = $this->apiUser();
+    $unscopedToken = auth('api')->login($existing);
+    $this->resetRequestState();
+
+    $this->enableTenancy();
+    $first = Tenant::locate('first');
+    Tenant::locate('second');
+
+    $this->withToken($unscopedToken)->getJson('http://first.example.test/api/profile')->assertUnauthorized();
+    $this->resetRequestState();
+    $this->withToken($unscopedToken)->getJson('http://example.test/api/profile')->assertUnauthorized();
+    $this->resetRequestState();
+
+    $registered = $this
+        ->postJson('http://first.example.test/api/auth/register', [
+            'email' => 'first-shop@example.test',
+            'password' => 'new-password',
+        ])
+        ->assertCreated();
+    $registeredUser = User::query()->findOrFail($registered->json('user.id'));
+    $firstToken = $registered->json('access_token');
+    expect($registeredUser->tenant_id)->toBe($first->id);
+    $this->resetRequestState();
+
+    $this
+        ->withToken($firstToken)
+        ->getJson('http://first.example.test/api/profile')
+        ->assertOk()
+        ->assertJsonPath('id', $registeredUser->id);
+    $this->resetRequestState();
+
+    $this->withToken($firstToken)->getJson('http://second.example.test/api/profile')->assertUnauthorized();
+    $this->resetRequestState();
+    $this->withToken($firstToken)->getJson('http://example.test/api/profile')->assertUnauthorized();
+    $this->resetRequestState();
+
+    $secondLogin = $this
+        ->postJson('http://second.example.test/api/auth/login', [
+            'username' => 'customer@example.test',
+            'password' => 'original-password',
+        ])
+        ->assertOk();
+    $secondToken = $secondLogin->json('access_token');
+    $this->resetRequestState();
+
+    $this
+        ->withToken($secondToken)
+        ->getJson('http://second.example.test/api/profile')
+        ->assertOk()
+        ->assertJsonPath('id', $existing->id);
+    $this->resetRequestState();
+
+    $this->withToken($secondToken)->getJson('http://first.example.test/api/profile')->assertUnauthorized();
+    $this->resetRequestState();
+
+    $this->registerWebContext();
+
+    $oauthToken = Cerberus::withTenant(
+        $first,
+        fn () => auth('api')->claims(['social_account_context' => 'web'])->login($existing),
+    );
+    $this->resetRequestState();
+
+    $this
+        ->withToken($oauthToken)
+        ->getJson('http://first.example.test/api/context-probe')
+        ->assertOk()
+        ->assertJsonPath('id', $existing->id);
+    $this->resetRequestState();
+
+    $this->withToken($oauthToken)->getJson('http://second.example.test/api/context-probe')->assertUnauthorized();
+});
+
+it('isolates JWT refresh across tenants while preserving the tenant claim', function () {
+    $user = $this->apiUser();
+    $this->enableTenancy();
+    $first = Tenant::locate('first');
+    $second = Tenant::locate('second');
+
+    $token = $this
+        ->postJson('http://first.example.test/api/auth/login', [
+            'username' => 'customer@example.test',
+            'password' => 'original-password',
+        ])
+        ->assertOk()
+        ->json('access_token');
+    $this->resetRequestState();
+
+    $this->withToken($token)->postJson('http://second.example.test/api/auth/refresh')->assertUnauthorized();
+    $this->resetRequestState();
+    $this->withToken($token)->postJson('http://second.example.test/api/auth/logout')->assertUnauthorized();
+    $this->resetRequestState();
+
+    Cerberus::withTenant($second, function () use ($token) {
+        $guard = auth('api');
+        $guard->setToken($token);
+
+        expect($guard->refresh(...))->toThrow(TokenInvalidException::class);
+    });
+    $this->resetRequestState();
+
+    $this
+        ->withToken($token)
+        ->getJson('http://first.example.test/api/profile')
+        ->assertOk()
+        ->assertJsonPath('id', $user->id);
+    $this->resetRequestState();
+
+    $this->travel(1)->seconds();
+    $replacement = $this
+        ->withToken($token)
+        ->postJson('http://first.example.test/api/auth/refresh')
+        ->assertOk()
+        ->json('access_token');
+    $this->resetRequestState();
+
+    $this->withToken($token)->getJson('http://first.example.test/api/profile')->assertUnauthorized();
+    $this->resetRequestState();
+    $this->withToken($replacement)->getJson('http://second.example.test/api/profile')->assertUnauthorized();
+    $this->resetRequestState();
+
+    $this
+        ->withToken($replacement)
+        ->getJson('http://first.example.test/api/profile')
+        ->assertOk()
+        ->assertJsonPath('id', $user->id);
+    expect(auth('api')->payload()->get('tenant_id'))->toBe($first->id);
+});
+
+it('resolves the tenant domain placeholder in frontend verification recovery and callback URLs', function () {
+    Notification::fake();
+    $this->enableTenancy();
+    $first = Tenant::locate('first');
+    Tenant::locate('second');
+    config([
+        'phpinnacle-cerber.api.frontend_url' => 'https://{tenant:domain}.frontend.example/',
+        'phpinnacle-cerber.api.callback_url' => 'https://{tenant:domain}.frontend.example/oauth/callback',
+    ]);
+
+    $this
+        ->postJson('http://first.example.test/api/auth/register', [
+            'email' => 'tenant-mail@example.test',
+            'password' => 'new-password',
+        ])
+        ->assertCreated();
+    $verification = Notification::sent(new AnonymousNotifiable, VerifyEmail::class)->sole();
+    expect($verification->url)->toStartWith('https://first.frontend.example/auth/verify-email?');
+    $this->resetRequestState();
+
+    $user = $this->apiUser();
+    $this
+        ->postJson('http://second.example.test/api/auth/password/forgot', ['email' => 'customer@example.test'])
+        ->assertOk();
+    Notification::assertSentTo(
+        $user,
+        ResetPassword::class,
+        fn (ResetPassword $notification) => str_starts_with(
+            $notification->url,
+            'https://second.frontend.example/auth/reset-password?',
+        ),
+    );
+    $this->resetRequestState();
+
+    $this->travel(61)->seconds();
+    $this
+        ->postJson('http://example.test/api/auth/password/forgot', ['email' => 'customer@example.test'])
+        ->assertOk();
+    $notifications = Notification::sent($user, ResetPassword::class);
+    expect($notifications->last()->url)->toStartWith('https://default.frontend.example/auth/reset-password?');
+
+    $provider = new Provider(['context' => 'web']);
+    $provider->id = 'provider-1';
+
+    $callbackUrl = Cerberus::withTenant($first, $provider->frontendCallbackUrl(...));
+    expect($callbackUrl)->toBe('https://first.frontend.example/oauth/callback?context=web&provider=provider-1');
 });

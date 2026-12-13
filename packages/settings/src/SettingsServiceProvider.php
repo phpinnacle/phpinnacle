@@ -24,7 +24,7 @@ class SettingsServiceProvider extends PackageServiceProvider
         });
 
         foreach ($definitions as $definition) {
-            $this->app->singleton($definition);
+            $this->app->bind($definition);
             $this->app->resolving($definition, function (object $object, Application $app) {
                 $app->make(SettingsStorage::class)->fill($object);
             });

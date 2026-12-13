@@ -50,6 +50,8 @@ $panel->plugin(
 
 `SettingsStorage` exposes `register()`, `fill()`, `load()` and `save()` for application setting sections. `Preference::get()`, `retrieve()` and `store()` provide the equivalent user-scoped API. Values are stored as JSON and keyed by group and key.
 
+Application settings are stored per Filament tenant, falling back to the default tenant outside a tenant. Definition classes are resolved as new objects filled for the current tenant, so a value loaded for one tenant is not reused after the tenant changes, including within one Octane request, queued job or console process. `SettingsStorage` is scoped: it reads the table once per request or queued job, so later requests and jobs observe values saved by other processes.
+
 Publish `phpinnacle-settings-config` to change navigation, connection or the authenticatable user model.
 
 ## Testing

@@ -11,6 +11,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Uri;
 use Laravel\Socialite\Contracts\User as SocialiteUser;
+use PHPinnacle\Cerber\Cerberus;
 use PHPinnacle\Cerber\Contracts\SocialAccountContext;
 use PHPinnacle\Cerber\Enums\LoginType;
 use PHPinnacle\Cerber\Exceptions\OAuthException;
@@ -156,7 +157,7 @@ class Provider extends Model implements HasLabel
 
     public function frontendCallbackUrl(): string
     {
-        return (string) Uri::of(config('phpinnacle-cerber.api.callback_url'))
+        return (string) Uri::of(Cerberus::url(config('phpinnacle-cerber.api.callback_url')))
             ->withQuery(['context' => $this->context, 'provider' => $this->id]);
     }
 

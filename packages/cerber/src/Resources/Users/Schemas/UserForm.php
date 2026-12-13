@@ -93,6 +93,9 @@ class UserForm
                         ])
                             ->from('md')
                             ->verticallyAlignCenter()
+                            ->disabled(
+                                fn (?User $record) => $record?->exists && User::current()->cannot('manage', $record),
+                            )
                             ->extraAttributes(['class' => 'cerber-user-identity']),
                         Section::make(__('phpinnacle-cerber::resources.user.sections.roles'))
                             ->contained(false)

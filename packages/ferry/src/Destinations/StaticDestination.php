@@ -25,6 +25,7 @@ final readonly class StaticDestination implements Destination
         private Schema|Closure $schema,
         private ?string $connection = null,
         private array $fixedValues = [],
+        private ?string $tenant = null,
         private string|BackedEnum|Htmlable|null $icon = null,
         private string|array|null $color = null,
     ) {}
@@ -70,5 +71,10 @@ final readonly class StaticDestination implements Destination
     public function getFixedValues(): array
     {
         return $this->fixedValues;
+    }
+
+    public function getTenantColumn(): ?string
+    {
+        return $this->tenant;
     }
 }

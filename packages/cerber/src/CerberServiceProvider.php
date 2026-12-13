@@ -3,11 +3,13 @@
 namespace PHPinnacle\Cerber;
 
 use BladeUI\Icons\Factory;
-use Filament\Facades\Filament;
 use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Http\Request;
+use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
@@ -17,6 +19,7 @@ use Lab404\Impersonate\Events\LeaveImpersonation;
 use Lab404\Impersonate\Events\TakeImpersonation;
 use Laravel\Sanctum\Sanctum;
 use PHPinnacle\Cerber\Auth\LoginUserProvider;
+use PHPinnacle\Cerber\Auth\TenantJwtGuard;
 use PHPinnacle\Cerber\Console\SyncPermissions;
 use PHPinnacle\Cerber\Http\Middleware\AuthenticateSocialAccountContext;
 use PHPinnacle\Cerber\Models\AccessToken;
@@ -36,6 +39,19 @@ class CerberServiceProvider extends PackageServiceProvider
     public function packageRegistered(): void
     {
         Auth::provider('cerber', fn ($app, array $config) => new LoginUserProvider($app['hash'], $config['model']));
+        Auth::extend('cerber-jwt', function ($app, string $_name, array $config) {
+            $guard = new TenantJwtGuard(
+                $app['tymon.jwt'],
+                Auth::createUserProvider($config['provider'] ?? null),
+                $app['request'],
+                $app['events'],
+            );
+
+            $guard->setTTL(array_key_exists('ttl', $config) ? $config['ttl'] : $app['config']->get('jwt.ttl'));
+            $app->refresh('request', $guard, 'setRequest');
+
+            return $guard;
+        });
         $this->callAfterResolving(Factory::class, function (Factory $factory) {
             $factory->add(self::$name, [
                 'prefix' => 'cerber',
@@ -60,8 +76,15 @@ class CerberServiceProvider extends PackageServiceProvider
 
         Sanctum::usePersonalAccessTokenModel(AccessToken::class);
 
-        Gate::after(fn (User $user, string $ability) => $user->able($ability, Filament::getTenant()));
+        Gate::after(fn (User $user, string $ability) => $user->able($ability, Cerberus::tenant()));
 
+        Event::listen(CommandStarting::class, function () {
+            /** @var string|null $domain */
+            $domain = Env::get('CERBER_CONSOLE_TENANT');
+
+            Cerberus::useConsoleTenant($domain);
+        });
+        Event::listen(JobProcessing::class, Cerberus::restoreTenant(...));
         Event::listen(TakeImpersonation::class, [ImpersonationSession::class, 'takeImpersonation']);
         Event::listen(LeaveImpersonation::class, [ImpersonationSession::class, 'leaveImpersonation']);
         Event::listen(SocialiteWasCalled::class, $this->socioliteCalled(...));

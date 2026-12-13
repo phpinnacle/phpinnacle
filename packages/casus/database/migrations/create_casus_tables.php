@@ -11,7 +11,7 @@ return new class extends Migration {
         /** @see Exception */
         Schema::create('exceptions', function (Blueprint $table) {
             $table->uuid('id')->primary();
-            $table->string('fingerprint', 64)->nullable()->unique();
+            $table->string('fingerprint', 64)->nullable();
             $table->string('sapi');
             $table->string('type');
             $table->string('code');
@@ -32,7 +32,13 @@ return new class extends Migration {
             $table->string('ip')->nullable();
             $table->dateTime('occurred_at');
 
-            $this->addTenancy($table);
+            $unique = ['fingerprint'];
+
+            if ($this->addTenancy($table)) {
+                array_unshift($unique, 'tenant_id');
+            }
+
+            $table->unique($unique);
         });
     }
 
@@ -46,7 +52,7 @@ return new class extends Migration {
         return config('phpinnacle-casus.connection');
     }
 
-    private function addTenancy(Blueprint $table): void
+    private function addTenancy(Blueprint $table): bool
     {
         $tenancy = config('phpinnacle-casus.tenancy');
 
@@ -58,6 +64,10 @@ return new class extends Migration {
                 ->default($tenancy['default'])
                 ->constrained()
                 ->cascadeOnDelete();
+
+            return true;
         }
+
+        return false;
     }
 };

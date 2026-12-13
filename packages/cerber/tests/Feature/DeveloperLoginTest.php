@@ -4,6 +4,7 @@ use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\PanelRegistry;
 use Illuminate\Auth\Events\Logout;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use PHPinnacle\Cerber\CerberPlugin;
@@ -41,6 +42,11 @@ beforeEach(function () {
     $this->plugin = CerberPlugin::make()->developers(['developer@example.test']);
 
     session()->start();
+});
+
+afterEach(function () {
+    Filament::setTenant(null, isQuiet: true);
+    Model::clearBootedModels();
 });
 
 it('logs in a configured developer and regenerates the session and csrf token', function () {

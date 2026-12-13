@@ -55,7 +55,8 @@ class UserTable
             ])
             ->toolbarActions([
                 DeleteBulkAction::make()
-                    ->label(__('phpinnacle-cerber::resources.user.actions.delete')),
+                    ->label(__('phpinnacle-cerber::resources.user.actions.delete'))
+                    ->authorizeIndividualRecords('delete'),
             ])
             ->recordActions([
                 ImpersonateAction::make()

@@ -113,7 +113,7 @@ class ReplicaForm
                 TextInput::make('code')
                     ->label(__('phpinnacle-ferry::resources.replica.fields.code'))
                     ->maxLength(255)
-                    ->scopedUnique(ignoreRecord: true)
+                    ->unique(ignoreRecord: true)
                     ->required(),
                 Select::make('upstream_id')
                     ->label(__('phpinnacle-ferry::resources.replica.fields.upstream'))

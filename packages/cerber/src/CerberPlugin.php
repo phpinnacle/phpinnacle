@@ -13,8 +13,10 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Concerns\EvaluatesClosures;
 use Filament\View\PanelsRenderHook;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Support\Facades\Route;
 use Lab404\Impersonate\Services\ImpersonateManager;
 use Livewire\Component;
@@ -238,19 +240,20 @@ class CerberPlugin implements Plugin
         );
 
         if ($this->tenancy) {
+            Resource::scopeToTenant(false);
+            Cerberus::registerScoped();
+
             $panel
                 ->tenant(Tenant::class, slugAttribute: 'domain')
                 ->tenantDomain(sprintf('{tenant:domain}.%s', parse_url(config('app.url'), PHP_URL_HOST)));
+
+            /** @var HttpKernel $kernel */
+            $kernel = app(Kernel::class);
+            $kernel->pushMiddleware(Http\Middleware\IdentifyTenantDomain::class);
         }
     }
 
-    public function boot(Panel $panel): void
-    {
-        if ($this->tenancy) {
-            Resource::scopeToTenant(false);
-            Cerberus::registerScoped();
-        }
-    }
+    public function boot(Panel $panel): void {}
 
     protected function providersHook(Panel $panel, ProviderRegistry $registry): string
     {
@@ -291,8 +294,7 @@ class CerberPlugin implements Plugin
         );
         $panel->routes(fn () => [
             Route::post('/developer-auth', Http\Controllers\LoginController::class)
-                ->name('cerber-developer-auth')
-                ->domain($panel->getTenantDomain()),
+                ->name('cerber-developer-auth'),
         ]);
     }
 
@@ -326,9 +328,7 @@ class CerberPlugin implements Plugin
         return view('phpinnacle-cerber::login.developers', [
             'users' => $this->developers,
             'panel' => $panel->getId(),
-            'route' => $panel->route('cerber-developer-auth', [
-                'tenant' => $this->tenancy ? Tenant::resolve($panel)?->domain : null,
-            ]),
+            'route' => $panel->route('cerber-developer-auth'),
         ]);
     }
 }

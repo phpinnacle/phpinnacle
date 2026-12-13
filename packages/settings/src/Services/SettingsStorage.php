@@ -4,7 +4,7 @@ namespace PHPinnacle\Settings\Services;
 
 use BackedEnum;
 use Filament\Facades\Filament;
-use Illuminate\Container\Attributes\Singleton;
+use Illuminate\Container\Attributes\Scoped;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use Ramsey\Uuid\Uuid;
@@ -13,7 +13,7 @@ use ReflectionNamedType;
 use ReflectionProperty;
 use Throwable;
 
-#[Singleton]
+#[Scoped]
 class SettingsStorage
 {
     private const array BUILTIN_TYPES = [
@@ -35,6 +35,8 @@ class SettingsStorage
      * @var array<array-key, array<string, array<string, mixed>>>
      */
     private array $settings = [];
+
+    private bool $loaded = false;
 
     /**
      * @var array<string, array<string, array{type: string|null, null: bool}>>
@@ -95,7 +97,7 @@ class SettingsStorage
      */
     public function save(string $section, array $data): void
     {
-        $tenant = Filament::hasTenancy() ? Filament::getTenant()->getKey() : self::TENANT;
+        $tenant = Filament::getTenant()?->getKey() ?? self::TENANT;
 
         foreach ($data as $key => $value) {
             $group = Uuid::uuid5(Uuid::NAMESPACE_URL, sprintf('phpinnacle://%s/settings/%s', $tenant, $section));
@@ -117,9 +119,9 @@ class SettingsStorage
      */
     private function doLoad(string $section): array
     {
-        $tenant = Filament::hasTenancy() ? Filament::getTenant()->getKey() : self::TENANT;
+        $tenant = Filament::getTenant()?->getKey() ?? self::TENANT;
 
-        if (($this->settings[$tenant][$section] ?? null) === null) {
+        if (!$this->loaded) {
             $this->init();
         }
 
@@ -131,8 +133,10 @@ class SettingsStorage
         try {
             $settings = DB::table('settings')->get()->all();
         } catch (Throwable) {
-            $settings = [];
+            return;
         }
+
+        $this->loaded = true;
 
         foreach ($settings as $setting) {
             $this->register($setting->group);

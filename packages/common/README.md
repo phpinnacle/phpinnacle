@@ -15,6 +15,7 @@ Common provides reusable Filament fields, table filters and columns, range match
 - Range, active and combined table filters.
 - Standard active, creator, created, updated and default table columns.
 - Record creators, form slugs, relationship badges and page refresh actions.
+- Validation of selected record keys through the model's query.
 
 ## Requirements and installation
 
@@ -329,6 +330,22 @@ TextInput::make('slug');
 navigation item. `CanBeRefreshed` refreshes a Livewire page on `refresh-page`.
 Use `Refresh::page($livewire)` to request that update, or `Refresh::nav($livewire)`
 to refresh sidebar and topbar navigation.
+
+`ExistingRecords` validates a key or a list of keys against the model's query,
+including its global scopes. Every key must belong to a visible record; an empty
+list passes. Unlike Laravel's `exists` rule, records hidden by global scopes are
+rejected. Filament `Select` already validates its value against its options; use
+the rule for fields that do not, such as tree selects.
+
+```php
+use CodeWithDennis\FilamentSelectTree\SelectTree;
+use PHPinnacle\Common\Rules\ExistingRecords;
+
+SelectTree::make('category_ids')
+    ->query(fn () => Category::query(), 'name', 'parent_id')
+    ->multiple()
+    ->rule(new ExistingRecords(Category::class));
+```
 
 ## Testing
 
