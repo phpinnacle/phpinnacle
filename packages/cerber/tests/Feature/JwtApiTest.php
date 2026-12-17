@@ -280,7 +280,10 @@ it('rejects an unverified email with 403 after checking the shared password', fu
             'password' => 'original-password',
         ])
         ->assertForbidden()
-        ->assertExactJson(['message' => 'Email is not verified.']);
+        ->assertExactJson([
+            'code' => 'email_not_verified',
+            'message' => 'Email is not verified.',
+        ]);
 
     $this->assertGuest('api');
 });
