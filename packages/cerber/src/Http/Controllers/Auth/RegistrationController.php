@@ -7,6 +7,8 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use OpenApi\Spec as OA;
 use PHPinnacle\Cerber\Enums\LoginType;
+use PHPinnacle\Cerber\Exceptions\Api\ForbiddenException;
+use PHPinnacle\Cerber\Exceptions\Api\NotFoundException;
 use PHPinnacle\Cerber\Http\Resources\Auth\AuthResource;
 use PHPinnacle\Cerber\Http\Resources\Auth\UserResource;
 use PHPinnacle\Cerber\Models\Login;
@@ -171,8 +173,13 @@ class RegistrationController
             'id' => ['required', 'string', 'uuid'],
             'hash' => ['required', 'string', 'size:64'],
         ]);
-        $login = Login::query()->findOrFail($data['id']);
-        abort_unless($login->matchesVerificationHash($data['hash']), 403);
+
+        $login = Login::query()->find($data['id']) ?? throw new NotFoundException('Login not found.');
+
+        if (!$login->matchesVerificationHash($data['hash'])) {
+            throw new ForbiddenException('Invalid verification signature.', 'invalid_signature');
+        }
+
         $login->markVerified();
 
         return response()->json(new UserResource($login->user));
